@@ -154,7 +154,9 @@ body,body *,body *::before,body *::after,button,input,select,option,textarea,out
 .ask .letter>span{position:absolute;inset:0;overflow:hidden}
 .ask .letter svg{width:100%}
 .word .letter{display:block;line-height:.92}
-</style>
+#cardHand{font:inherit;min-height:42px;background:var(--paper);color:var(--ink);padding:5px}#rankpic{max-width:100%;max-height:30dvh;align-self:center;touch-action:none;flex:none}
+.pair{margin:8px 0;flex:none}.pair .acts{border:1px solid var(--line)}.pair .acts span{width:24%;align-self:center}.pair .acts button{border-left:1px solid var(--line)}.pair select{font:inherit;color:var(--ink);background:var(--paper);min-height:40px}.pair .bar{padding:0}.pair p{font-size:14px}
+.manualBoard:empty{display:none}.manualBoard{max-height:28dvh;overflow:auto}.pair .acts>span{width:24%}.pair select{max-width:65%}</style>
 </head>
 <body>
 <div id="app"></div>
@@ -366,7 +368,7 @@ function table(){
 }
 function results(rows){return '<table><caption>Average result on $100</caption>'+rows.map(([k,v])=>'<tr><td>'+k+'</td><td>'+dollars(v)+'</td></tr>').join('')+'</table>'}
 function pickView(word,note,rows){
- return '<div class="say" aria-live="polite"><strong class="word">'+lettering(word)+'</strong>'+(note?'<p class="why">'+lettering(note)+'</p>':'')+'<table>'+rows.map(([k,v])=>'<tr><td>'+lettering(k)+'</td><td>'+percent(v)+'</td></tr>').join('')+'</table></div>'
+ return '<div class="say" aria-live="polite"><strong class="word">'+lettering(word)+'</strong>'+(note?'<p class="why">'+lettering(note)+'</p>':'')+'<table>'+rows.map(([k,v])=>'<tr><td>'+lettering(k)+'</td><td>'+(game==='Baccarat'?(v*100).toFixed(3)+'%':percent(v))+'</td></tr>').join('')+'</table></div>'
 }
 function verdict(lead=''){
  return pickView(ranked()[0][0],lead,[['Dealer bust',answer.dealerBust],...(finished()?[]:[['Bust if you hit',answer.bust],['Win if you stand',answer.standWins]])])
@@ -531,6 +533,203 @@ function exactEngine(){
   return {prob:[b/d,p/d,t/d],ev,pick:40n*BigInt(p)>39n*BigInt(b)?1:0,n}
  }
 }
+function shoeModel(){
+ const exact=exactEngine()
+ function run(counts,unknown,settings){
+  let seed=129673
+  function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+  function draw(c){
+   let k=Math.floor(rand()*c[10]--),i=0
+   while(i<9&&k>=c[i])k-=c[i++]
+   c[i]--;return i
+  }
+  function deal(c){
+   let p=(draw(c)+draw(c))%10,b=(draw(c)+draw(c))%10
+   if(p<8&&b<8){
+    let x=p<=5?draw(c):-1
+    if(x>=0)p=(p+x)%10
+    if(bankTakes(b,x))b=(b+draw(c))%10
+   }
+   return b>p?0:p>b?1:2
+  }
+  const n=counts.reduce((a,b)=>a+b)
+  if(n<6)throw Error('Too few cards. Start another shoe.')
+  const samples=[],mean=[0,0,0],groups=[]
+  if(unknown.length){
+   for(let g=0;g<20;g++){
+    let pool=Array.from({length:1000},()=>new Uint16Array([...counts,n])),next=pool.map(c=>c.slice())
+    for(const winner of unknown){
+     const ok=[]
+     for(const c of pool)if(c[10]>=6&&deal(c)===winner&&c[10]>=6)ok.push(c)
+     if(!ok.length)throw Error('No matching shoes left. Check the board or start a new shoe.')
+     const start=rand()
+     for(let i=0;i<1000;i++)next[i].set(ok[Math.floor((start+i)*ok.length/1000)])
+     const t=pool;pool=next;next=t
+    }
+    const avg=[0,0,0]
+    for(let i=0;i<1000;i++){
+     samples.push(pool[i])
+     if(!settings&&i%10===0){
+      const p=exact(pool[i].subarray(0,10)).prob
+      for(let k=0;k<3;k++)avg[k]+=p[k]/100
+     }
+    }
+    groups.push(avg)
+   }
+  }else samples.push(new Uint16Array([...counts,n]))
+  if(!settings){
+   if(!unknown.length)return {...exact(counts),unknown:0}
+   for(const p of groups)for(let k=0;k<3;k++)mean[k]+=p[k]/20
+   const [b,p,t]=mean,ev=[.95*b-p,p-b,9*t-1]
+   const gap=2.093*Math.sqrt(groups.reduce((s,q)=>s+(1.95*q[0]-2*q[1]-ev[0]+ev[1])**2,0)/380)
+   return {prob:mean,ev,pick:ev[1]>ev[0]?1:0,unknown:unknown.length,gap}
+  }
+  const length=settings.hands,stake=settings.stake
+  const stats=Array.from({length:4},()=>[0,0,0,0])
+  let played=0,short=0
+  for(let i=0;i<10000;i++){
+   const c=samples[Math.floor(rand()*samples.length)].slice(),profit=[0,0,0,0]
+   let bet=stake,j=0
+   for(;j<length&&c[10]>=6;j++){
+    const x=deal(c)
+    if(x===2)continue
+    const bank=x===0?.95:-1,player=x===1?1:-1
+    profit[0]+=bank*stake;profit[1]+=player*stake;profit[2]+=(j%2?player:bank)*stake
+    profit[3]+=bank*bet;bet=x===0?stake:Math.min(stake*8,2*bet)
+   }
+   played+=j;short+=+(j<length)
+   profit.forEach((v,k)=>{const r=stats[k];r[0]+=v;r[1]+=v*v;r[2]+=+(v<0);r[3]=Math.min(r[3],v)})
+  }
+  return {played:played/10000,short,stats:stats.map(([s,q,l,w])=>[s/10000,Math.max(0,(q-s*s/10000)/9999),l/10000,w])}
+ }
+ return run
+}
+function findLayout({width:w,height:h,data}){
+ const mask=new Uint8Array(w*h),q=new Int32Array(w*h),cards=[],boards=[],tiles=[]
+ for(let i=0;i<mask.length;i++){
+  const j=i*4,r=data[j],g=data[j+1],b=data[j+2],lo=Math.min(r,g,b)
+  mask[i]=+(lo>130&&lo>.64*Math.max(r,g,b))
+ }
+ function visit(i){if(mask[i]){mask[i]=0;q[end++]=i}}
+ let end
+ for(let i=0;i<mask.length;i++){
+  if(!mask[i])continue
+  let l=w,r=0,t=h,b=0
+  end=0;visit(i)
+  for(let j=0;j<end;j++){
+   let idx=q[j],x=idx%w,y=(idx/w)|0
+   l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)
+   if(x)visit(idx-1);if(x<w-1)visit(idx+1);visit(idx-w);visit(idx+w)
+  }
+  const W=r-l+1,H=b-t+1,ratio=W/H,fill=end/(W*H),box={x:l,y:t,w:W,h:H}
+  if(W>=22&&H>=38&&ratio>.48&&ratio<.88&&fill>.5)cards.push(box)
+  if(W>w*.32&&H>=48&&ratio>1.05&&fill>.19)boards.push(box)
+  if(W>=9&&ratio>.85&&ratio<1.16&&fill>.15&&W<w/6)tiles.push(box)
+ }
+ if(tiles.length>=12){
+  const l=Math.min(...tiles.map(v=>v.x)),t=Math.min(...tiles.map(v=>v.y))
+  const W=Math.max(...tiles.map(v=>v.x+v.w))-l,H=Math.max(...tiles.map(v=>v.y+v.h))-t
+  if(W>w*.4&&W>H&&tiles.reduce((a,c)=>a+c.w*c.h,0)>.38*W*H)boards.push({x:l,y:t,w:W,h:H})
+ }
+ const board=boards.sort((a,b)=>b.w*b.h-a.w*a.h)[0]
+ let best=[]
+ for(const a of cards){
+  const group=cards.filter(c=>Math.abs(c.h-a.h)<a.h*.24&&Math.abs(c.y-a.y)<a.h*.45)
+  if(group.length>best.length)best=group
+ }
+ return {board,boxes:best.sort((a,b)=>a.x-b.x)}
+}
+function readCorners(image,boxes,ctx){
+ if(boxes.length<4||boxes.length>6)return null
+ const {data,width}=image
+ const vals=boxes.map(box=>{
+  const {x,y,w,h}=box,L=x+Math.max(1,Math.floor(.035*w)),R=x+Math.floor(w*.46)
+  let start=-1,last=-1,blank=0
+  for(let j=y+Math.floor(.025*h);j<y+h*.37;j++){
+   let ink=0
+   for(let i=L;i<R;i++){const k=4*(j*width+i);if(Math.min(data[k+1],data[k+2])<125)ink++}
+   if(ink){if(start<0)start=j;last=j;blank=0}
+   else if(start>=0&&++blank>=Math.max(1,Math.floor(.014*h))){
+    if(last-start>=4)break
+    start=-1
+   }
+  }
+  if(start<0||last-start<4)return null
+  const rank=readRank(ctx,L,start,R-L,last-start+1)
+  return rank?rank%10:null
+ })
+ const gap=i=>boxes[i].x-boxes[i-1].x-boxes[i-1].w
+ const cut=boxes.length===4?2:boxes.length===6?3:gap(2)>=gap(3)?2:3
+ return [vals.slice(0,cut),vals.slice(cut)]
+}
+function autoPicture(){
+ const id=B.token
+ B.pair=[[],[]];B.slot=null;B.pairUndo=[];B.scanNote='';B.editedPair=false
+ const done=({boxes,board})=>{
+  if(id!==B.token||!B.pixels)return
+  B.stage="crop";const pair=readCorners(B.pixels,boxes,B.photo.getContext('2d'))
+  if(pair){B.pair=pair;B.autoRanks=true}
+  B.scanNote=pair?'Check every rank. Player assumed left.':'No clear card groups. Tap ranks or use board only.'
+  if(board){
+   const {x,y,w,h}=board
+   B.corners=[[x,y],[x+w,y],[x+w,y+h],[x,y+h]]
+   B.cols=Math.min(80,Math.max(1,Math.round(6*w/h)))
+   // Hollow red/blue rings indicate Big Road. Keep the layout editable.
+   let filled=0,hollow=0
+   for(let col=0;col<B.cols;col++)for(let row=0;row<6;row++){
+    let center=0,rim=0
+    for(let u=-5;u<=5;u++)for(let v=-5;v<=5;v++){
+     const i=4*(Math.floor(y+(row+.5+v/12)*h/6)*B.pixels.width+Math.floor(x+(col+.5+u/12)*w/B.cols))
+     const a=B.pixels.data
+     if(Math.abs(a[i]-a[i+2])<45)continue
+     if(u*u+v*v<7)center++
+     else rim++
+    }
+    if(rim>=10){filled++;if(center<4)hollow++}
+   }
+   B.road=filled>0&&hollow>filled*.6
+   bActions.bread()
+  }else{B.error='Set the board corners. Cards are scanned separately.';bDraw()}
+ }
+ try{
+  const url=URL.createObjectURL(new Blob([findLayout.toString(),'\nonmessage=e=>postMessage(findLayout(e.data))'],{type:'text/javascript'}))
+  const worker=new Worker(url);URL.revokeObjectURL(url)
+  worker.onmessage=e=>{worker.terminate();done(e.data)}
+  worker.onerror=()=>{worker.terminate();if(id===B.token)done(findLayout(B.pixels))}
+  B.stage='scanning';bDraw();worker.postMessage(B.pixels)
+ }catch{B.stage='crop';done(findLayout(B.pixels))}
+}
+function pairData(){
+ if(!B.pair)return {}
+ const [p,b]=B.pair
+ if(!p.length&&!b.length)return {}
+ if(p.length<2||b.length<2||[...p,...b].includes(null))return {error:'Check missing ranks or clear cards.'}
+ const a=[p[0],p[1],b[0],b[1]]
+ if(p.length===3){if(bNext(a)!=='Player 3')return {error:'Player should stand. Check the third card.'};a.push(p[2])}
+ if(b.length===3){if(bNext(a)!=='Banker 3')return {error:'Check both third cards.'};a.push(b[2])}
+ const x=bNext(a)
+ return typeof x==='number'?{a,x}:{error:'Add '+x+'.'}
+}
+function pairView(seq){
+ const d=pairData(),v=B.target??seq.length-1
+ return '<section class="pair"><p>'+(B.scanNote||'Optional · tap ranks in deal order.')+'</p>'+
+ '<label>Cards for <select id="targetHand">'+seq.map((x,i)=>'<option value="'+i+'" '+(i===v?'selected':'')+'>'+ (i+1)+' · '+bNames[x]+'</option>').join('')+'<option value="-1" '+(v<0?'selected':'')+'>New hand</option></select></label>'+
+ B.pair.map((a,i)=>'<div class="acts"><span>'+['Player','Banker'][i]+'</span>'+Array.from({length:3},(_,j)=>btn(j<a.length?(a[j]===null?'?':bKey(a[j]))+(B.autoRanks?'?':''):'+','rankpick:'+(i*3+j),'',j>a.length)).join('')+'</div>').join('')+
+ '<div class="bar">'+btn('Swap sides','swapHands')+btn('Clear cards','clearPair')+btn('Undo','undoPair','',!B.pairUndo.length)+'</div><p>'+(d.error||(d.a?v>=0&&seq[v]!==d.x?'Winner mismatch. Check the hand.':'Cards · '+bNames[d.x]:'Board only'))+'</p></section>'
+}
+function savePair(){
+ B.pairUndo.push({pair:B.pair.map(a=>a.slice()),auto:B.autoRanks,note:B.scanNote});B.error=''
+}
+function resetPair(){
+ B.pair=[[],[]];B.pairUndo=[];B.scanNote='';B.target=null;B.autoRanks=false
+}
+function strategyPanel(){
+ panel('Shoe simulation','<label>Hands<select id="rounds">'+[5,10,20,40,60].map(n=>'<option '+(n===20?'selected':'')+'>'+n+'</option>').join('')+'</select></label><label>Base stake<select id="stake">'+[1,5,10,25,100].map(n=>'<option>'+n+'</option>').join('')+'</select></label>'+btn('Run 10,000 sessions','simulateB','second')+'<div id="simulation"></div>')
+}
+function showSimulation(r){
+ const out=$('#simulation');if(!out)return
+ out.innerHTML='<p>Mean hands '+r.played.toFixed(1)+' · '+r.short+' sessions ended early.</p><table class="odds"><thead><tr><th>Strategy</th><th>Mean $</th><th>SD $</th><th>Loss</th></tr></thead>'+r.stats.map(([m,v,l],i)=>'<tr><td>'+['Banker','Player','Alternate','Double'][i]+'</td><td>'+m.toFixed(2)+'</td><td>'+Math.sqrt(v).toFixed(2)+'</td><td>'+percent(l)+'</td></tr>').join('')+'</table><table><caption>Session risk</caption>'+r.stats.map(([m,v,l,w],i)=>'<tr><td>'+['Banker','Player','Alternate','Double'][i]+'</td><td>Variance '+v.toFixed(2)+' $²</td><td>Worst $'+w.toFixed(2)+'</td></tr>').join('')+'</table><p>Same deals for all strategies. Alternate starts on Banker. Double bets Banker, doubles after losses up to 8× and resets after wins. Ties push. No bankroll limit. Ends with fewer than six cards. Simulated results vary from actual play.</p>'
+}
 function projection([a,b,c,d]){
  const x=b[0]-c[0],y=d[0]-c[0],u=b[1]-c[1],v=d[1]-c[1],det=x*v-y*u
  const m=a[0]-b[0]+c[0]-d[0],n=a[1]-b[1]+c[1]-d[1]
@@ -632,9 +831,9 @@ function loadBoard(file){
   try{
    const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,0,c.width,c.height)
    const pixels=ctx.getImageData(0,0,c.width,c.height)
-   B.edits=[]
+   B.edits=[];resetPair()
    Object.assign(B,{photo:c,pixels,model:0,cache:{},confirmed:null,cells:null,stage:'crop',error:'',corners:[[0,0],[c.width,0],[c.width,c.height],[0,c.height]],cols:Math.max(1,Math.min(80,Math.round(6*c.width/c.height)))})
-   bDraw()
+   autoPicture()
   }catch{bad()}
  }
  img.src=url
@@ -684,6 +883,69 @@ function bNext(a){
  }
  return b>p?0:p>b?1:2
 }
+function glyph(ctx,x,y,w,h){
+ let a=ctx.getImageData(x,y,w,h).data,bins=new Uint32Array(256),s=0,N=w*h
+ for(let i=0;i<N;i++){let j=i*4,v=a[j]=Math.min(a[j+1],a[j+2]);bins[v]++;s+=v}
+ let cut=0,n=0,t=0,best=0
+ for(let v=0;v<255;v++){n+=bins[v];t+=bins[v]*v;if(!n||n===N)continue
+ let q=(s*n-t*N)**2/(n*(N-n));if(q>best){best=q;cut=v}}
+ let l=w,r=-1,u=h,b=-1
+ for(let i=0;i<N;i++)if(a[i*4]<=cut){let X=i%w,Y=Math.floor(i/w);l=Math.min(X,l);r=Math.max(X,r);u=Math.min(Y,u);b=Math.max(Y,b)}
+ if(r<=l||b<=u||best/N/N<30)return null
+ return Array.from({length:384},(_,i)=>+(a[4*((u+Math.floor((Math.floor(i/16)+.5)*(b-u+1)/24))*w+l+Math.floor((i%16+.5)*(r-l+1)/16))]<=cut))
+}
+let templates=[]
+function readRank(ctx,...box){
+ if(!templates.length){
+ let c=document.createElement('canvas');c.width=c.height=130;let g=c.getContext('2d')
+ for(let font of ['Georgia','Arial','Times New Roman','Courier'])for(let w of ['bold','normal'])for(let k of ['A',2,3,4,5,6,7,8,9,10,'J','Q','K']){
+ g.fillStyle='white';g.fillRect(0,0,130,130);g.fillStyle='black';g.font=w+' 82px '+font;g.fillText(k,5,96)
+ templates.push([k==='A'?1:+k||10,glyph(g,0,0,130,130)])}}
+ let pixels=glyph(ctx,...box);if(!pixels)return 0
+ let min=Infinity,v=0
+ for(let [i,g] of templates)if(g){let err=g.reduce((s,p,j)=>s+(p!==pixels[j]),0);if(err<min){min=err;v=i}}
+ return min<=112?v:0
+}
+function cardImage(file){
+ if(!file)return
+ const img=new Image(),url=URL.createObjectURL(file)
+ img.onerror=()=>{URL.revokeObjectURL(url);B.error='Cannot open this picture. Try JPEG.';bDraw()}
+ img.onload=()=>{
+  URL.revokeObjectURL(url)
+  if(B.stage!=='cards')return
+  const c=document.createElement('canvas'),scale=Math.min(1,2000/Math.max(img.width,img.height))
+  c.width=img.width*scale;c.height=img.height*scale;c.getContext('2d').drawImage(img,0,0,c.width,c.height)
+  B.cardImage=c;B.error='';bDraw()
+ }
+ img.src=url
+}
+function scanCard(){
+ const c=$('#rankpic'),src=B.cardImage
+ c.width=src.width;c.height=src.height
+ const g=c.getContext('2d',{willReadFrequently:true})
+ const paint=()=>g.drawImage(src,0,0)
+ paint()
+ function point(e){
+  const r=c.getBoundingClientRect()
+  return [Math.floor(Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*c.width),Math.floor(Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))*c.height)]
+ }
+ let start
+ c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);start=point(e)}
+ c.onpointermove=e=>{
+  if(!start)return
+  const [x,y]=point(e);paint();g.strokeStyle='#00703f';g.lineWidth=3*c.width/c.clientWidth;g.strokeRect(...start,x-start[0],y-start[1])
+ }
+ c.onpointercancel=()=>{start=null;paint()}
+ c.onpointerup=e=>{
+  if(!start)return
+  const [x,y]=point(e),[a,b]=start;start=null;paint()
+  const w=Math.abs(a-x),h=Math.abs(b-y)
+  const rank=w>=5&&h>=9?readRank(g,Math.min(a,x),Math.min(b,y),w,h):0
+  B.guess=rank||null
+  B.error=rank?'':'Rank unclear. Box the upright rank only or tap it below.'
+  bDraw()
+ }
+}
 let calcWorker,serial=0
 function recalc(){
  const id=++serial,c=bLeft()
@@ -691,18 +953,17 @@ function recalc(){
  if(sum(c)<6){B.error='Start a new shoe.';return bDraw()}
  try{
   if(!calcWorker){
-   const src=bankTakes.toString()+'\n'+exactEngine.toString()+'\nconst solveB=exactEngine();onmessage=e=>postMessage({id:e.data.id,r:solveB(e.data.c)})'
+   const src=[bankTakes,exactEngine,shoeModel].map(f=>f.toString()).join('\n')+'\nconst solveB=shoeModel();onmessage=({data})=>{try{postMessage({id:data.id,simulation:!!data.settings,r:solveB(data.c,data.unknown,data.settings)})}catch(e){postMessage({id:data.id,error:e.message,simulation:!!data.settings})}}'
    const u=URL.createObjectURL(new Blob([src],{type:'text/javascript'}))
    calcWorker=new Worker(u);URL.revokeObjectURL(u)
-   calcWorker.onmessage=({data})=>{if(data.id===serial){B.result=data.r;bDraw()}}
+   calcWorker.onmessage=({data})=>{if(data.id===serial){if(data.simulation){if(data.error){if($('#simulation'))$('#simulation').textContent=data.error}else showSimulation(data.r);return}B.result=data.r;B.error=data.error||'';bDraw()}}
    calcWorker.onerror=()=>{B.error='Open in Safari to calculate odds.';calcWorker.terminate();calcWorker=null;bDraw()}
   }
-  calcWorker.postMessage({id,c})
+  calcWorker.postMessage({id,c,unknown:B.seq.filter((v,i)=>!B.known[i])})
  }catch{B.error='Enable local workers in Safari.'}
  bDraw()
 }
 function bSave(){try{localStorage.setItem('bac-results-2',JSON.stringify(B.log))}catch{}}
-function bRemember(){B.undo.push({seq:B.seq.slice(),known:{...B.known},size:B.log.length})}
 function bScores(){
  const rows=[0,1].map(always=>{
   const n=B.log.length,a=B.log.map(([pick,x])=>x===2?0:x===(always?0:pick)?x===0?.95:1:-1)
@@ -711,66 +972,137 @@ function bScores(){
   const err=n>1?z*Math.sqrt(sum(a.map(x=>(x-mean)**2))/(n*(n-1))):0
   return '<h2>'+(always?'Always Banker':'Coach')+'</h2><p>Right without ties · '+(m?percent(r)+' ('+percent(center-d)+'–'+percent(center+d)+')':'—')+'</p><p>Per $100 · '+(n?dollars(mean):'—')+(n>1?' ('+dollars(mean-err)+' to '+dollars(mean+err)+')':'')+'</p>'
  })
- panel('Scorecard','<p>'+B.log.length+' recorded hands · 95% intervals</p>'+early(B.log.length)+rows.join('')+'<p>Imported hands excluded. Accuracy uses Wilson intervals. Returns use approximate normal intervals.</p>')
+ panel('Scorecard','<p>'+B.log.length+' recorded hands · 95% intervals</p>'+early(B.log.length)+rows.join('')+'<p>Only a one-hand extension of the previous board is scored. Accuracy uses Wilson intervals. Returns use approximate normal intervals.</p>')
 }
 function bRules(){
  const r=B.result,g=r?Math.abs(r.ev[0]-r.ev[1])*100:0
- panel('Baccarat',warning+(r?'<p>'+(r.n===416?'Full-shoe odds. Add cards to update the pick.':'Known cards removed. Unknown hands do not change the odds.')+'</p><p>'+(g<.1?'Slim':g<=.5?'Clear':'Strong')+' · $'+g.toFixed(3)+' gap per $100</p>'+results(bNames.map((s,i)=>[s,r.ev[i]])):'')+'<p>Banker pays 0.95 to 1, Player 1 to 1, Tie 8 to 1. Ties push both sides. Enter 10 for face cards.</p>'+btn('Scorecard','bscores','second'))
+ panel('Baccarat',warning+(r?'<p>'+(r.unknown?'Estimated odds. Known cards removed once. Filter 20,000 shoes against remaining results, then average exact odds over 2,000 sampled states. Approximate 95% simulation margin on the side gap: $'+(r.gap*100).toFixed(3)+' per $100. No burn or cut assumed.':'Exact odds for the entered cards.')+'</p><p>'+(g<.1?'Slim':g<=.5?'Clear':'Strong')+' · $'+g.toFixed(3)+' gap per $100</p>'+results(bNames.map((s,i)=>[s,r.ev[i]])):'')+'<p>Banker pays 0.95 to 1, Player 1 to 1, Tie 8 to 1. Ties push both sides.</p>'+btn('Scorecard','bscores','second'))
 }
 function baccarat(){
  let field='',pad='',move=''
  const add=btn('Add picture','picture','main')+'<input hidden id="bfile" type="file" accept="image/*">'
  const bar=x=>'<div class="acts">'+x+'</div>',err=B.error?'<p role="alert">'+B.error+'</p>':''
- if(B.stage==='empty'){
-  field=question('Add a board','Photograph all six rows without glare.')+err;pad=bar(add)
+ if(B.stage==='scanning'){field=question('Reading picture');pad=bar(btn('Cancel','bback'))
+ }else if(B.stage==='empty'){
+  field=question('Add a board','Include the grid and upright cards. Player left, Banker right.')+err;pad=bar(btn('Enter manually','bmanual')+add)
+ }else if(B.stage==='manual'){
+  const a=B.draft
+  field='<p>Add winners in order. Tap a mark to fix it.</p><div class="bgrid manualBoard">'+a.map((x,i)=>btn('BPT'[x],'bmchange:'+i,'bc'+x)).join('')+'</div>'+pairView(a)+err
+  pad='<div class="bar">'+btn('Cancel','bmcancel')+a.length+' hands'+btn('Undo','bmundo','',!B.steps.length)+'</div>'+bar(bNames.map((v,i)=>btn(v,'bmadd:'+i,'bc'+i,a.length>=104)).join(''))+bar(btn('Show pick','bmuse','main',!a.length&&!pairData().a))
  }else if(B.stage==='crop'){
   field='<p class="why">Drag corners to the grid. Set columns.</p><div id="bimage"></div>'+err
   pad=bar(btn('Bead Plate','btype:0',!B.road?'main':'')+btn('Big Road','btype:1',B.road?'main':''))+'<div class="bar">'+btn('Fewer','bcols:-1','',B.cols<=1)+'<label>Columns <input id="bcols" type="number" inputmode="numeric" min="1" max="80" value="'+B.cols+'"></label>'+btn('More','bcols:1')+'</div>'+bar(btn('Cancel','bback')+btn('Read board','bread','main'))+'<input hidden id="bfile" type="file" accept="image/*">'
  }else if(B.stage==='check'){
   const {seq,order,warning,blocked}=sequence(B.cells,B.road)
-  field='<div id="bimage"></div><p class="why">'+seq.length+' hands. Tap to fix. Check ? marks.</p><p class="bseq">'+order.map(i=>['B','P','T'][B.cells[i].side]+'T'.repeat(B.cells[i].ties)).join(' ')+'</p>'+(warning?'<p class="why">'+warning+'</p>':'')+
+  field='<div id="bimage"></div>'+pairView(seq)+'<p class="why">'+(B.road?'Big Road':'Bead Plate')+' · '+seq.length+' hands. Tap to fix. Check ? marks.</p><p class="bseq">'+order.map(i=>['B','P','T'][B.cells[i].side]+'T'.repeat(B.cells[i].ties)).join(' ')+'</p>'+(warning?'<p class="why">'+warning+'</p>':'')+
   '<div class="bgrid">'+B.cells.map(({side,ties,weak},i)=>btn((side<0?'–':['B','P','T'][side])+(ties?'+'+ties:'')+(weak?'?':''),'bcell:'+i,'bc'+side,false,'aria-label="Column '+(1+Math.floor(i/6))+' row '+(1+i%6)+' '+(bNames[side]||'blank')+'"')).join('')+'</div>'+err
-  pad=bar(btn('Crop','bcrop')+btn('Undo','brestore','',!B.edits.length)+btn('Confirm board','buse','main',!seq.length||blocked||!B.cells.some(c=>c.ink>=11&&c.side>=0)))
+  pad=bar(btn('Crop','bcrop')+btn('Undo','brestore','',!B.edits.length)+btn('Use picture','buse','main',!seq.length||blocked||!B.cells.some(c=>c.ink>=11&&c.side>=0)))
  }else if(B.stage==='cards'){
-  const a=B.cards,x=bNext(a),left=bLeft(B.at),done=typeof x==='number'
-  a.forEach(i=>left[i]--)
-  const msg=done?x===B.seq[B.at]?'Save cards':'Check the winner. Undo a card.':'Tap '+x
-  field='<p>Hand '+(B.at+1)+' · '+bNames[B.seq[B.at]]+'</p><div class="hands"><div>Player'+cards([a[0],a[1],a[4]].filter((v,i)=>v!=null&&(i<2||(a[0]+a[1])%10<=5)).map(v=>v||10),2)+'</div><div>Banker'+cards([a[2],a[3],a[(a[0]+a[1])%10<=5?5:4]].filter(v=>v!=null).map(v=>v||10),2)+'</div></div>'+question(msg)
-  pad='<div class="bar">10 includes J, Q, K'+btn('Undo','bcundo','',!a.length)+'</div><div class="keys">'+[1,2,3,4,5,6,7,8,9,0].map(i=>btn(bKey(i),'bcard:'+i,'',done||!left[i])).join('')+'</div>'+bar(btn('Cancel','bccancel')+btn('Save','bcsave','main',!done||x!==B.seq[B.at]))
+  const a=B.cards,x=bNext(a),left=bLeft(B.at),done=typeof x==='number',match=x===B.seq[B.at]
+  a.forEach(v=>left[v]--)
+  const values=a.map(bKey)
+  const pt=(a[0]+a[1])%10<=5
+  const show=idx=>idx.map(i=>values[i]??'–').join(' ')
+  field='<label>Hand <select id="cardHand">'+B.seq.map((v,i)=>'<option value="'+i+'" '+(i===B.at?'selected':'')+'>'+(i+1)+' · '+bNames[v]+(B.known[i]?' · saved':'')+'</option>').join('')+'</select></label>'+
+   '<div class="bar">Player '+show(pt?[0,1,4]:[0,1])+' &nbsp; Banker '+show(pt?[2,3,5]:[2,3,4])+'</div>'+
+   (B.cardImage?'<canvas id="rankpic"></canvas>':'')+
+   '<p class="why">'+(done?match?'Check the ranks and save.':'Winner mismatch. Undo the last card.':x+' · '+(B.cardImage?'Drag around the rank only, or tap below.':'Tap a rank or add a picture.'))+'</p>'+err
+  pad=(B.guess?bar(btn('Read '+B.guess+'? Confirm','bcard:'+(B.guess%10),'main',!left[B.guess%10])):'')+
+   '<div class="bar">'+btn('Add picture','bpic')+'<input hidden id="cardfile" type="file" accept="image/*">'+(B.photo?btn('Board photo','breuse'):'')+btn('Undo','bcundo','',!a.length&&!B.guess)+'</div>'+
+   '<div class="keys">'+[1,2,3,4,5,6,7,8,9,0].map(i=>btn(bKey(i),'bcard:'+i,'',done||!left[i])).join('')+'</div>'+
+   bar(btn('Back','breturn')+(B.known[B.at]&&!a.length?btn('Remove','bremove'):btn('Clear','bclear'))+btn('Save cards','bsave','main',!match))
  }else{
   const r=B.result
   if(r){
    move=r.pick?'Blue':'Red'
-   field='<div class="bar bmodel">'+btn(B.seq.length+' hands','bhands')+btn('Scorecard','bscores')+'</div>'+pickView(bNames[r.pick],'Tap the next winner.',bNames.map((s,i)=>[s,r.prob[i]]))
-  }else field=question(B.error||'Calculating odds')
-  pad='<div class="bar">'+btn('New shoe','picture')+'<input hidden id="bfile" type="file" accept="image/*">'+btn('Undo','bundo','',!B.undo.length)+'</div>'+bar(bNames.map((s,i)=>btn(s,'bwin:'+i,'bc'+i,!r||B.seq.length>=104)).join(''))+bar(btn('Enter cards','bhands','main'))
+   field='<div class="bar bmodel">'+btn('New shoe','breset')+btn('Scorecard','bscores')+'</div>'+pickView(bNames[r.pick],(r.unknown?'Estimated':'Exact')+' · '+Object.keys(B.known).length+'/'+B.seq.length+' hands with cards',bNames.map((s,i)=>[s,r.prob[i]]))+err
+  }else field=question(B.error||'Calculating odds')+btn('New shoe','breset')
+  pad=bar(btn('Add cards','bopen','main')+btn('Simulate','strategyPanel','',!r))+'<div class="bar">Next board'+btn('Undo','bundo','',!B.undo.length)+'</div>'+bar(btn('Enter manually','bmanual')+add.replace('class="main"','class=""'))
  }
  document.documentElement.dataset.move=move
  app.innerHTML='<main class="field">'+games()+field+'</main><section class="pad">'+pad+'</section>'
+ if(B.stage==='manual'&&$('.bgrid')){$('.bgrid').scrollLeft=$('.bgrid').scrollWidth;$('.bgrid').scrollTop=Math.max(0,((B.draft.length-1)%6+1)*45-$('.bgrid').clientHeight)}
+ if($('#cardHand'))$('#cardHand').onchange=e=>bActions.bchoose(e.target.value)
+ if($('#cardfile'))$('#cardfile').onchange=e=>cardImage(e.target.files[0])
+ if($('#rankpic')&&typeof bNext(B.cards)==='string')scanCard();else if($('#rankpic'))$('#rankpic').remove()
+ if($('#targetHand'))$('#targetHand').onchange=e=>{B.target=+e.target.value;B.error='';bDraw()}
  if($('#bimage'))paintPhoto()
  if($('#bfile'))$('#bfile').onchange=e=>loadBoard(e.target.files[0])
  if($('#bcols'))$('#bcols').onchange=e=>{B.cols=Math.min(80,Math.max(1,Math.round(+e.target.value||1)));e.target.value=B.cols;paintPhoto()}
  fit();$('meta[name=theme-color]').content=getComputedStyle(app.firstChild).backgroundColor
 }
+function rememberB(){B.undo.push({seq:B.seq,size:B.log.length,known:{...B.known}})}
+function confirmResults(seq){
+ const d=pairData(),idx=B.target??seq.length-1
+ const fail=m=>{B.error=m;bDraw()}
+ if(d.error)return fail(d.error)
+ if(d.a){
+  if(idx===-1)seq=[...seq,d.x]
+  else if(seq[idx]!==d.x)return fail('Check the winner or choose New hand.')
+ }
+ if(!seq.length||seq.length>104)return fail('Check the number of hands.')
+ const known={}
+ for(let i=0;i<seq.length&&seq[i]===B.seq[i];i++)if(B.known[i])known[i]=B.known[i]
+ if(d.a)known[idx===-1?seq.length-1:idx]=d.a
+ const stock=[128,...Array(9).fill(32)]
+ for(const hand of Object.values(known))for(const v of hand)if(--stock[v]<0)return fail('Too many cards of one value.')
+ rememberB()
+ if(B.result&&B.seq.length&&seq.length===B.seq.length+1&&B.seq.every((v,i)=>v===seq[i])){
+  B.log.push([B.result.pick,seq.at(-1)]);bSave()
+ }
+ Object.assign(B,{known,seq:seq.slice(),stage:'result',previous:null,photo:B.stage==='check'?B.photo:null,pixels:null,error:''});recalc()
+}
 const bActions={
+ strategyPanel,
+ simulateB(){
+  const settings={hands:+$('#rounds').value,stake:+$('#stake').value}
+  $('#simulation').textContent='Running…'
+  calcWorker.postMessage({id:serial,c:bLeft(),unknown:B.seq.filter((_,i)=>!B.known[i]),settings})
+ },
+ rankpick(v){
+  B.slot=+v;const i=Math.floor(v/3),j=v%3
+  panel((i?'Banker ':'Player ')+(j+1),'<div class="keys">'+[1,2,3,4,5,6,7,8,9,0].map(k=>btn(bKey(k),'rset:'+k)).join('')+'</div><p>10 includes J, Q and K.</p>'+btn('Remove','rset:10','second',j>=B.pair[i].length))
+ },
+ rset(v){savePair();const a=B.pair[Math.floor(B.slot/3)],j=B.slot%3;if(+v===10)a.splice(j,1);else a[j]=+v;sheet.close();bDraw()},
+ swapHands(){savePair();B.pair.reverse();bDraw()},
+ clearPair(){savePair();B.pair=[[],[]];B.scanNote='';B.autoRanks=false;bDraw()},
+ undoPair(){if(B.pairUndo.length){const h=B.pairUndo.pop();B.pair=h.pair;B.autoRanks=h.auto;B.scanNote=h.note}B.error='';bDraw()},
+ bchoose(i){
+  B.stage='cards';B.at=+i;B.cards=(B.known[i]||[]).slice();B.error='';B.guess=null;bDraw()
+ },
+ bopen(){B.cardImage=B.photo||null;bActions.bchoose(B.seq.length-1)},
+ bpic(){$('#cardfile').click()},
+ breuse(){B.cardImage=B.photo;B.guess=null;B.error='';bDraw()},
+ bcard(x){
+  const i=+x
+  if(typeof bNext(B.cards)!=='string'||bLeft(B.at)[i]<=B.cards.filter(v=>v===i).length)return
+  B.cards.push(i);B.guess=null;B.error='';bDraw()
+ },
+ bcundo(){if(B.guess)B.guess=null;else B.cards.pop();B.error='';bDraw()},
+ bclear(){B.cards=[];B.guess=null;B.error='';bDraw()},
+ breturn(){B.stage='result';B.cardImage=null;B.error='';bDraw()},
+ bsave(){
+  if(bNext(B.cards)!==B.seq[B.at])return
+  rememberB();B.known[B.at]=B.cards.slice();B.stage='result';B.cardImage=null;recalc()
+ },
+ bremove(){rememberB();delete B.known[B.at];B.stage='result';B.cardImage=null;recalc()},
+
  picture(){$('#bfile')?.click()},
  bscores:bScores,
- bhands(){
-  panel('Choose a hand','<p>Tap a winner to enter its cards.</p><div class="bgrid">'+B.seq.map((x,i)=>btn((i+1)+' '+('BPT'[x])+(B.known[i]?' ✓':''),'bedit:'+i,'bc'+x)).join('')+'</div>')
-  const g=$('.bgrid');if(g)g.scrollLeft=g.scrollWidth
- },
- bedit(i){sheet.close();B.at=+i;B.cards=(B.known[i]||[]).slice();B.stage='cards';bDraw()},
- bcard(i){if(typeof bNext(B.cards)==='string')B.cards.push(+i);bDraw()},
- bcundo(){B.cards.pop();bDraw()},
- bccancel(){B.stage='result';bDraw()},
- bcsave(){if(bNext(B.cards)!==B.seq[B.at])return;bRemember();B.known[B.at]=B.cards.slice();B.stage='result';recalc()},
- bwin(i){if(!B.result)return;bRemember();B.log.push([B.result.pick,+i]);B.seq.push(+i);bSave();bDraw()},
- bundo(){const h=B.undo.pop();if(!h)return;B.known=h.known;B.seq=h.seq;B.log.length=h.size;bSave();recalc()},
+ bmanual(){resetPair();B.back=B.stage;B.stage='manual';B.draft=B.seq.slice();B.steps=[];B.error='';bDraw()},
+ bmcancel(){B.stage=B.back;bDraw()},
+ bmadd(x){if(B.draft.length>=104)return;B.steps.push(B.draft.slice());if(B.target!==-1)B.target=null;B.draft.push(+x);bDraw()},
+ bmundo(){B.target=null;if(B.steps.length)B.draft=B.steps.pop();bDraw()},
+ bmchange(i){B.edit=+i;panel('Hand '+(+i+1),bNames.map((s,j)=>btn(s,'bmfix:'+j,'second')).join('')+btn('Remove','bmfix:3','second'))},
+ bmfix(x){B.steps.push(B.draft.slice());B.target=null;B.draft.splice(B.edit,1,...(+x===3?[]:[+x]));sheet.close();bDraw()},
+ bmuse(){if(B.stage==='manual')confirmResults(B.draft)},
+ breset(){B.known={};B.photo=null;B.seq=[];B.undo=[];B.stage='empty';B.result=null;B.error='';bDraw()},
+ bundo(){const h=B.undo.pop();if(!h)return;B.known=h.known;B.photo=null;B.seq=h.seq;B.log.length=h.size;bSave();if(B.seq.length)recalc();else bActions.breset()},
  buse(){
   if(!B.photo||B.stage!=='check')return
   const {seq,blocked}=sequence(B.cells,B.road)
   if(blocked||!seq.length||seq.length>104){B.error='Check the grid and hand count.';bDraw();return}
-  Object.assign(B,{seq,known:{},undo:[],stage:'result',previous:null});recalc()
+  confirmResults(seq)
  },
  bback(){++B.token;Object.assign(B,B.previous||{stage:'empty',photo:null});B.previous=null;B.error='';bDraw()},
  btype(i){B.road=!!+i;B.error='';bDraw()},
