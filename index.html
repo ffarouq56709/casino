@@ -135,15 +135,7 @@ nav.games button:disabled{color:inherit;opacity:.68}
 .field{position:relative;isolation:isolate}
 .field:before{content:"";position:absolute;z-index:-1;right:0;top:48px;width:38%;height:25%;opacity:.09;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 140 110'%3E%3Cpath fill='none' stroke='white' stroke-width='2' d='M0 0L70 95 140 0M12 0L70 78 128 0M24 0L70 61 116 0M36 0L70 44 104 0M48 0L70 27 92 0M0 0L70 44 140 0M0 0L70 61 140 0'/%3E%3C/svg%3E") no-repeat right top;pointer-events:none}
 @media(max-height:605px){.strength{font-size:13px;margin-top:3px}.keys.wheel button{min-height:36px}}
-#bimage{margin:12px 0;flex:none}
-#bimage canvas{display:block;max-width:100%;max-height:44dvh;margin:auto;width:auto;height:auto}
-#bcols{font:inherit;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:0;text-align:center;width:64px;padding:6px}
-.bgrid{display:grid;grid-auto-flow:column;grid-template-rows:repeat(6,44px);grid-auto-columns:54px;overflow-x:auto;flex:none;margin:10px 0;border:1px solid var(--line)}
-.bgrid button{border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-weight:750}
 .bc0{background:#c8102e;color:white}.bc1{background:#1d3fc4;color:white}.bc2{background:#00703f;color:white}
-.bseq{overflow-wrap:anywhere;font-weight:700;margin:6px 0}
-.bnote{font-size:14px;margin-top:6px;line-height:1.23}
-.badvice{font-weight:700;margin-top:8px}
 .bmodel{padding:0;gap:4px;font-size:15px}
 [data-move=Blue]{--field:#1d3fc4;--on:#fff}.bgrid{grid-auto-columns:62px}.bmodel{padding:0}.bmodel button{color:inherit}@font-face{font-family:LocalPricedown;src:local("Pricedown Black"),local("Pricedown-Black");font-weight:100 900;font-display:swap}
 body,body *,body *::before,body *::after,button,input,select,option,textarea,output{font-family:LocalPricedown,"Pricedown Black",Archivo,sans-serif!important;font-synthesis:none}
@@ -154,9 +146,14 @@ body,body *,body *::before,body *::after,button,input,select,option,textarea,out
 .ask .letter>span{position:absolute;inset:0;overflow:hidden}
 .ask .letter svg{width:100%}
 .word .letter{display:block;line-height:.92}
-#cardHand{font:inherit;min-height:42px;background:var(--paper);color:var(--ink);padding:5px}#rankpic{max-width:100%;max-height:30dvh;align-self:center;touch-action:none;flex:none}
-.pair{margin:8px 0;flex:none}.pair .acts{border:1px solid var(--line)}.pair .acts span{width:24%;align-self:center}.pair .acts button{border-left:1px solid var(--line)}.pair select{font:inherit;color:var(--ink);background:var(--paper);min-height:40px}.pair .bar{padding:0}.pair p{font-size:14px}
-.manualBoard:empty{display:none}.manualBoard{max-height:28dvh;overflow:auto}.pair .acts>span{width:24%}.pair select{max-width:65%}</style>
+#cardHand{font:inherit;min-height:42px;background:var(--paper);color:var(--ink);padding:5px}
+.brecent{display:flex;gap:5px;min-height:26px;align-items:center}
+.brecent span{border:1px solid currentColor;width:26px;text-align:center;line-height:24px;font-weight:750}
+.pad .bwin button{min-height:62px;font-size:21px}
+.btools{border-top:1px solid var(--line)}
+#cardHand{width:100%;border:1px solid var(--line);border-radius:0}
+.stake{display:flex;justify-content:space-between;gap:6px;font-size:clamp(13px,3.7vw,16px);font-weight:700;padding:7px 0;border-top:1px solid currentColor;flex:none}
+</style>
 </head>
 <body>
 <div id="app"></div>
@@ -380,6 +377,60 @@ function detail(){
 }
 const question=(q,note='')=>`<div class="say" aria-live="polite"><p class="ask">${lettering(q)}</p>${note?`<p class="why" style="margin-top:10px">${note}</p>`:''}</div>`
 
+// Approximate pre-deal return. Hold rank proportions fixed during play.
+// Keep the finite-shoe move solver independent of this estimate.
+function openingEdge(c,r){
+ const n=sum(c)
+ if(n<26||c.some(x=>x<0))return null
+ const p=c.map(x=>x/n),each=f=>{let s=0;for(let i=1;i<=10;i++)if(p[i])s+=p[i]*f(i);return s}
+ const total=(x,a)=>a&&x<=11?x+10:x
+ return each(up=>{
+  const forbidden=up===1?10:up===10?1:0,bj=p[forbidden]
+  const dm=new Map(),pm=new Map()
+  function dealer(x,a){
+   const key=x*2+(+a),t=total(x,a)
+   if(dm.has(key))return dm.get(key)
+   const d=[0,0,0,0,0,0]
+   if(t>=17&&!(r.h17&&t===17&&x<17))d[t>21?5:t-17]=1
+   else for(let i=1;i<=10;i++)if(p[i]){
+    const v=dealer(x+i,a||i===1)
+    for(let j=0;j<6;j++)d[j]+=p[i]*v[j]
+   }
+   dm.set(key,d);return d
+  }
+  const dist=Array.from({length:6},(_,j)=>each(i=>i===forbidden?0:dealer(up+i,up===1||i===1)[j])/(1-bj))
+  function play(x,a,dbl=false,standOnly=false){
+   const t=total(x,a)
+   if(t>21)return -1
+   const key=x*8+4*a+2*dbl+Number(standOnly)
+   if(pm.has(key))return pm.get(key)
+   let v=dist.reduce((s,q,j)=>s+q*(j===5?1:Math.sign(t-17-j)),0)
+   if(!standOnly&&t<21){
+    v=Math.max(v,each(i=>play(x+i,a||i===1)))
+    if(dbl)v=Math.max(v,2*each(i=>play(x+i,a||i===1,false,true)))
+   }
+   pm.set(key,v);return v
+  }
+  return each(i=>each(j=>{
+   const a=i===1||j===1
+   if(a&&i+j===11)return (1-bj)*r.pay
+   let v=play(i+j,a,true)
+   if(r.surrender)v=Math.max(v,-.5)
+   if(i===j)v=Math.max(v,2*each(k=>play(i+k,a||k===1,r.das,a)))
+   return (1-bj)*v-bj
+  }))
+ })
+}
+function stakeLine(edge,scale,approx){
+ if(!Number.isFinite(edge))return '<div class="stake">Start a new shoe</div>'
+ const units=Math.floor(Math.min(.01,Math.max(0,edge)/(4*(scale||1)))*10000)/100
+ return '<div class="stake"><span>Bet '+units+'% of bankroll</span><span>'+(approx?'Est. edge':'Edge')+' '+(edge>0?'+':'')+(100*edge).toFixed(2)+'%</span></div>'
+}
+function bStake(r){
+ const i=r.pick
+ return stakeLine(r.ev[i],(i?1:.95)*(1-r.prob[2]),!!r.unknown)
+}
+
 function draw(){
   if(game==='Baccarat')return baccarat()
   if(game==='Roulette')return wheel()
@@ -390,6 +441,7 @@ function draw(){
     const next=!S.up?'What is the dealer showing?':h.length===0?'What\u2019s your first card?':h.length===1?(isSplit()?'What card landed on this '+name(h[0])+'?':'And your second card?'):'Working it out'
     field=table()+(problem?question('Can\u2019t work this out',problem):others?question('Which other cards can you see?','Cards at other seats, or the dealer\u2019s later cards. '+(S.others.length?'Added: '+S.others.map(name).join(', '):'')):answer?verdict():question(next,!S.up&&!past.length?'Tap it below. After your two cards, you\u2019ll see the best move.':''))
     if(!others&&!answer&&!problem&&!done&&(!S.up||h.length<2))field=table()+question(!S.up?'Tap the dealer’s card':h.length?'Tap your next card':'Tap your first card')
+    if(!S.up&&!others)field+=stakeLine(openingEdge(c,rules),1.3,true)
     const hint=others?'Tap other cards':m==='Hit'?'Tap your next card':m==='Split'?'Tap “I split”':answer?'Tap Next hand':'10 includes J, Q, K'
     const canSplit=!isSplit()&&h.length===2&&h[0]===h[1]&&answer
     pad=`<div class="bar"><span>${lettering(hint)}</span>${btn('Undo','undo','',!history.length)}</div>
@@ -479,7 +531,7 @@ function openRules(){
   sheet.innerHTML='<h2>Table rules</h2>'+detail()+warning+btn('Practice scorecard','practiceScore','second')+pickList('decks','Decks',[1,2,4,6,8].map(n=>[n,n]))+pickList('pay','Blackjack pays',[[1.5,'3 to 2'],[1.2,'6 to 5']])+
     check('h17','Dealer hits soft 17')+check('das','Double after a split')+check('surrender','Surrender allowed')+
     '<p>Assumes the dealer has checked for blackjack, one split per hand, and one card on split aces. Split values are a close approximation.</p>'+
-    (mode==='coach'?`<h2>This shoe</h2><p>${seen.length} cards seen, ${left} left. Running count ${s(rc)}, true count ${s(+(rc*52/left).toFixed(1))}.</p>${btn('Start a new shoe','shoe','second')}`:'')+
+    (mode==='coach'?`<h2>Opening bet</h2><p>Enter all exposed cards before Next hand. The estimated edge assumes optimal moves and fixed remaining rank proportions during a hand. Small edges can be wrong, especially near the end of a shoe. The bet uses a quarter-Kelly approximation with assumed variance 1.3, capped at 1% of your practice bankroll. Zero means sit out.</p><h2>This shoe</h2><p>${seen.length} cards seen, ${left} left. Running count ${s(rc)}, true count ${s(+(rc*52/left).toFixed(1))}.</p>${btn('Start a new shoe','shoe','second')}`:'')+
     btn('Done','close','main')+'<p>For practice at home. Many casinos restrict phones at the table, and in some places using one to play is a crime.</p>'
   if(!sheet.open)sheet.showModal()
 }
@@ -561,7 +613,7 @@ function shoeModel(){
     for(const winner of unknown){
      const ok=[]
      for(const c of pool)if(c[10]>=6&&deal(c)===winner&&c[10]>=6)ok.push(c)
-     if(!ok.length)throw Error('No matching shoes left. Check the board or start a new shoe.')
+     if(!ok.length)throw Error('No matching shoes left. Undo or start a new shoe.')
      const start=rand()
      for(let i=0;i<1000;i++)next[i].set(ok[Math.floor((start+i)*ok.length/1000)])
      const t=pool;pool=next;next=t
@@ -604,125 +656,6 @@ function shoeModel(){
  }
  return run
 }
-function findLayout({width:w,height:h,data}){
- const mask=new Uint8Array(w*h),q=new Int32Array(w*h),cards=[],boards=[],tiles=[]
- for(let i=0;i<mask.length;i++){
-  const j=i*4,r=data[j],g=data[j+1],b=data[j+2],lo=Math.min(r,g,b)
-  mask[i]=+(lo>130&&lo>.64*Math.max(r,g,b))
- }
- function visit(i){if(mask[i]){mask[i]=0;q[end++]=i}}
- let end
- for(let i=0;i<mask.length;i++){
-  if(!mask[i])continue
-  let l=w,r=0,t=h,b=0
-  end=0;visit(i)
-  for(let j=0;j<end;j++){
-   let idx=q[j],x=idx%w,y=(idx/w)|0
-   l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)
-   if(x)visit(idx-1);if(x<w-1)visit(idx+1);visit(idx-w);visit(idx+w)
-  }
-  const W=r-l+1,H=b-t+1,ratio=W/H,fill=end/(W*H),box={x:l,y:t,w:W,h:H}
-  if(W>=22&&H>=38&&ratio>.48&&ratio<.88&&fill>.5)cards.push(box)
-  if(W>w*.32&&H>=48&&ratio>1.05&&fill>.19)boards.push(box)
-  if(W>=9&&ratio>.85&&ratio<1.16&&fill>.15&&W<w/6)tiles.push(box)
- }
- if(tiles.length>=12){
-  const l=Math.min(...tiles.map(v=>v.x)),t=Math.min(...tiles.map(v=>v.y))
-  const W=Math.max(...tiles.map(v=>v.x+v.w))-l,H=Math.max(...tiles.map(v=>v.y+v.h))-t
-  if(W>w*.4&&W>H&&tiles.reduce((a,c)=>a+c.w*c.h,0)>.38*W*H)boards.push({x:l,y:t,w:W,h:H})
- }
- const board=boards.sort((a,b)=>b.w*b.h-a.w*a.h)[0]
- let best=[]
- for(const a of cards){
-  const group=cards.filter(c=>Math.abs(c.h-a.h)<a.h*.24&&Math.abs(c.y-a.y)<a.h*.45)
-  if(group.length>best.length)best=group
- }
- return {board,boxes:best.sort((a,b)=>a.x-b.x)}
-}
-function readCorners(image,boxes,ctx){
- if(boxes.length<4||boxes.length>6)return null
- const {data,width}=image
- const vals=boxes.map(box=>{
-  const {x,y,w,h}=box,L=x+Math.max(1,Math.floor(.035*w)),R=x+Math.floor(w*.46)
-  let start=-1,last=-1,blank=0
-  for(let j=y+Math.floor(.025*h);j<y+h*.37;j++){
-   let ink=0
-   for(let i=L;i<R;i++){const k=4*(j*width+i);if(Math.min(data[k+1],data[k+2])<125)ink++}
-   if(ink){if(start<0)start=j;last=j;blank=0}
-   else if(start>=0&&++blank>=Math.max(1,Math.floor(.014*h))){
-    if(last-start>=4)break
-    start=-1
-   }
-  }
-  if(start<0||last-start<4)return null
-  const rank=readRank(ctx,L,start,R-L,last-start+1)
-  return rank?rank%10:null
- })
- const gap=i=>boxes[i].x-boxes[i-1].x-boxes[i-1].w
- const cut=boxes.length===4?2:boxes.length===6?3:gap(2)>=gap(3)?2:3
- return [vals.slice(0,cut),vals.slice(cut)]
-}
-function autoPicture(){
- const id=B.token
- B.pair=[[],[]];B.slot=null;B.pairUndo=[];B.scanNote='';B.editedPair=false
- const done=({boxes,board})=>{
-  if(id!==B.token||!B.pixels)return
-  B.stage="crop";const pair=readCorners(B.pixels,boxes,B.photo.getContext('2d'))
-  if(pair){B.pair=pair;B.autoRanks=true}
-  B.scanNote=pair?'Check every rank. Player assumed left.':'No clear card groups. Tap ranks or use board only.'
-  if(board){
-   const {x,y,w,h}=board
-   B.corners=[[x,y],[x+w,y],[x+w,y+h],[x,y+h]]
-   B.cols=Math.min(80,Math.max(1,Math.round(6*w/h)))
-   // Hollow red/blue rings indicate Big Road. Keep the layout editable.
-   let filled=0,hollow=0
-   for(let col=0;col<B.cols;col++)for(let row=0;row<6;row++){
-    let center=0,rim=0
-    for(let u=-5;u<=5;u++)for(let v=-5;v<=5;v++){
-     const i=4*(Math.floor(y+(row+.5+v/12)*h/6)*B.pixels.width+Math.floor(x+(col+.5+u/12)*w/B.cols))
-     const a=B.pixels.data
-     if(Math.abs(a[i]-a[i+2])<45)continue
-     if(u*u+v*v<7)center++
-     else rim++
-    }
-    if(rim>=10){filled++;if(center<4)hollow++}
-   }
-   B.road=filled>0&&hollow>filled*.6
-   bActions.bread()
-  }else{B.error='Set the board corners. Cards are scanned separately.';bDraw()}
- }
- try{
-  const url=URL.createObjectURL(new Blob([findLayout.toString(),'\nonmessage=e=>postMessage(findLayout(e.data))'],{type:'text/javascript'}))
-  const worker=new Worker(url);URL.revokeObjectURL(url)
-  worker.onmessage=e=>{worker.terminate();done(e.data)}
-  worker.onerror=()=>{worker.terminate();if(id===B.token)done(findLayout(B.pixels))}
-  B.stage='scanning';bDraw();worker.postMessage(B.pixels)
- }catch{B.stage='crop';done(findLayout(B.pixels))}
-}
-function pairData(){
- if(!B.pair)return {}
- const [p,b]=B.pair
- if(!p.length&&!b.length)return {}
- if(p.length<2||b.length<2||[...p,...b].includes(null))return {error:'Check missing ranks or clear cards.'}
- const a=[p[0],p[1],b[0],b[1]]
- if(p.length===3){if(bNext(a)!=='Player 3')return {error:'Player should stand. Check the third card.'};a.push(p[2])}
- if(b.length===3){if(bNext(a)!=='Banker 3')return {error:'Check both third cards.'};a.push(b[2])}
- const x=bNext(a)
- return typeof x==='number'?{a,x}:{error:'Add '+x+'.'}
-}
-function pairView(seq){
- const d=pairData(),v=B.target??seq.length-1
- return '<section class="pair"><p>'+(B.scanNote||'Optional · tap ranks in deal order.')+'</p>'+
- '<label>Cards for <select id="targetHand">'+seq.map((x,i)=>'<option value="'+i+'" '+(i===v?'selected':'')+'>'+ (i+1)+' · '+bNames[x]+'</option>').join('')+'<option value="-1" '+(v<0?'selected':'')+'>New hand</option></select></label>'+
- B.pair.map((a,i)=>'<div class="acts"><span>'+['Player','Banker'][i]+'</span>'+Array.from({length:3},(_,j)=>btn(j<a.length?(a[j]===null?'?':bKey(a[j]))+(B.autoRanks?'?':''):'+','rankpick:'+(i*3+j),'',j>a.length)).join('')+'</div>').join('')+
- '<div class="bar">'+btn('Swap sides','swapHands')+btn('Clear cards','clearPair')+btn('Undo','undoPair','',!B.pairUndo.length)+'</div><p>'+(d.error||(d.a?v>=0&&seq[v]!==d.x?'Winner mismatch. Check the hand.':'Cards · '+bNames[d.x]:'Board only'))+'</p></section>'
-}
-function savePair(){
- B.pairUndo.push({pair:B.pair.map(a=>a.slice()),auto:B.autoRanks,note:B.scanNote});B.error=''
-}
-function resetPair(){
- B.pair=[[],[]];B.pairUndo=[];B.scanNote='';B.target=null;B.autoRanks=false
-}
 function strategyPanel(){
  panel('Shoe simulation','<label>Hands<select id="rounds">'+[5,10,20,40,60].map(n=>'<option '+(n===20?'selected':'')+'>'+n+'</option>').join('')+'</select></label><label>Base stake<select id="stake">'+[1,5,10,25,100].map(n=>'<option>'+n+'</option>').join('')+'</select></label>'+btn('Run 10,000 sessions','simulateB','second')+'<div id="simulation"></div>')
 }
@@ -730,136 +663,7 @@ function showSimulation(r){
  const out=$('#simulation');if(!out)return
  out.innerHTML='<p>Mean hands '+r.played.toFixed(1)+' · '+r.short+' sessions ended early.</p><table class="odds"><thead><tr><th>Strategy</th><th>Mean $</th><th>SD $</th><th>Loss</th></tr></thead>'+r.stats.map(([m,v,l],i)=>'<tr><td>'+['Banker','Player','Alternate','Double'][i]+'</td><td>'+m.toFixed(2)+'</td><td>'+Math.sqrt(v).toFixed(2)+'</td><td>'+percent(l)+'</td></tr>').join('')+'</table><table><caption>Session risk</caption>'+r.stats.map(([m,v,l,w],i)=>'<tr><td>'+['Banker','Player','Alternate','Double'][i]+'</td><td>Variance '+v.toFixed(2)+' $²</td><td>Worst $'+w.toFixed(2)+'</td></tr>').join('')+'</table><p>Same deals for all strategies. Alternate starts on Banker. Double bets Banker, doubles after losses up to 8× and resets after wins. Ties push. No bankroll limit. Ends with fewer than six cards. Simulated results vary from actual play.</p>'
 }
-function projection([a,b,c,d]){
- const x=b[0]-c[0],y=d[0]-c[0],u=b[1]-c[1],v=d[1]-c[1],det=x*v-y*u
- const m=a[0]-b[0]+c[0]-d[0],n=a[1]-b[1]+c[1]-d[1]
- const g=(m*v-y*n)/det,h=(x*n-m*u)/det
- return (s,t)=>[0,1].map(i=>(a[i]+(b[i]*(1+g)-a[i])*s+(d[i]*(1+h)-a[i])*t)/(1+g*s+h*t))
-}
-function readBoard(image,corners,cols,road){
- const map=projection(corners),cells=[],{width,height,data}=image
- for(let i=0;i<4;i++){
-  let a=corners[i],b=corners[(i+1)%4],c=corners[(i+2)%4]
-  if((b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0])<=0||Math.hypot(b[0]-a[0],b[1]-a[1])<(i%2?6:cols)*6)throw Error('Move the four corners to the grid edges or use a larger picture.')
- }
- for(let col=0;col<cols;col++)for(let row=0;row<6;row++){
-  // Estimate the paper color from low-saturation samples near this cell's edges.
-  // Ratios compensate for warm room lamps and local shadows without brightening black ink.
-  const paper=[0,0,0];let samples=0
-  for(let i=0;i<8;i++)for(let j=0;j<8;j++){
-   if(i&&j&&i!==7&&j!==7)continue
-   const [x,y]=map((col+(i+.5)/8)/cols,(row+(j+.5)/8)/6)
-   const k=4*(Math.floor(y)*width+Math.floor(x)),r=data[k],g=data[k+1],b=data[k+2]
-   const hi=Math.max(r,g,b),lo=Math.min(r,g,b)
-   if(lo>18&&lo>hi*.52&&hi<254){paper[0]+=r;paper[1]+=g;paper[2]+=b;samples++}
-  }
-  const mean=(paper[0]+paper[1]+paper[2])/3
-  const gains=paper.map(v=>samples>=6?Math.max(.72,Math.min(1.5,mean/v)):1)
-  const count=[0,0,0];let bright=0,clipped=0,gloss=0
-  for(let i=0;i<24;i++)for(let j=0;j<24;j++){
-   let [x,y]=map((col+.045+.91*(i+.5)/24)/cols,(row+.045+.91*(j+.5)/24)/6)
-   let k=4*(Math.min(height-1,Math.floor(y))*width+Math.min(width-1,Math.floor(x)))
-   if(Math.min(data[k],data[k+1],data[k+2])>250)clipped++
-   const floor=Math.min(data[k],data[k+1],data[k+2])
-   // A white reflection adds light to all three channels. Avoid tinting the highlight.
-   const shine=samples>=6?Math.max(0,Math.min(1,(floor-Math.min(...paper)/samples-6)/38)):0
-   if(shine>.6)gloss++
-   const r=data[k]*(gains[0]+shine*(1-gains[0])),g=data[k+1]*(gains[1]+shine*(1-gains[1])),b=data[k+2]*(gains[2]+shine*(1-gains[2])),max=Math.max(r,g,b)
-   if(max<28||max-Math.min(r,g,b)<Math.max(16,max*(Math.min(r,g,b)>155?.105:.23)))continue
-   const d=Math.max(7,.09*max)
-   if(r>g+d&&r>b+d)count[0]++
-   else if(b>r+d&&b>g+d)count[1]++
-   else if(g>r+d&&g>b+d*.6)count[2]++
-   if(max>90)bright++
-  }
-  const peak=Math.max(...count),dominant=count.indexOf(peak)
-  let side=peak>=11?dominant:-1,ties=0
-  if(road&&Math.max(count[0],count[1])>=10){
-   side=count[0]>count[1]?0:1;ties=+(count[2]>=6)
-  }
-  if(peak>490&&count.filter(v=>v>10).length<2)side=-1
-  const weak=(clipped>160&&clipped<540)||peak<42||bright<22||ties||count.filter(v=>v>=10).length>1||road&&side===2
-  cells.push({side,ties,weak:gloss>8||!!weak&&peak>=3,ink:peak})
- }
- if(!road){
-  let later=false
-  for(let i=cells.length-1;i>=0;i--){if(cells[i].side>=0)later=true;else if(later)cells[i].weak=true}
- }
- const found=cells.filter(c=>c.side>=0)
- if(!found.length||found.every(c=>c.ink<18))throw Error('No clear red, blue or green marks. Crop just the six grid rows and avoid reflections.')
- if(found.length>4&&found.every(c=>c.side===found[0].side)&&found.length===cells.length)throw Error('The whole crop looks like one color. Check the grid edges and background.')
- return cells
-}
-function sequence(cells,road){
- const order=[],seq=[],seen=new Set()
- function push(i){
-  let c=cells[i];seen.add(i);order.push(i);seq.push(c.side)
-  for(let t=0;t<c.ties;t++)seq.push(2)
- }
- const live=i=>cells[i]&&cells[i].side>=0&&!seen.has(i)
- let warning=''
- if(!road){
-  cells.forEach((c,i)=>{if(live(i)){if(i!==order.length)warning='There are gaps. Check the blank cells.';push(i)}})
- }else{
-  // Reconstruct each run using only cells occupied by earlier hands.
-  for(let start=0;start<cells.length;start+=6){
-   if(!live(start))continue
-   let i=start,side=cells[i].side,bent=false
-   if(start&&cells[start-6].side===side&&!seen.has(start-6))warning='Check streak order.'
-   while(live(i)&&cells[i].side===side){
-    push(i)
-    if(i%6===5||seen.has(i+1))bent=true
-    i+=bent?6:1
-   }
-  }
-  if(cells.some((_,i)=>live(i)))warning='Some marks do not form a complete road. Fix them or crop from the start.'
-  else if(cells.some(c=>c.ties||c.side===2))warning='Check tie counts. The order of opening ties and repeated marks may be unclear.'
- }
- return {order,seq,warning,blocked:road&&cells.some((_,i)=>live(i))}
-}
-function loadBoard(file){
- if(!file)return
- const url=URL.createObjectURL(file),img=new Image(),token=++B.token
- B.previous={stage:B.stage,photo:B.photo,pixels:B.pixels};B.error=''
- function bad(){URL.revokeObjectURL(url);if(token===B.token){B.error='Cannot open this image. Try a PNG screenshot or JPEG.';bDraw()}}
- img.onerror=bad
- img.onload=()=>{
-  URL.revokeObjectURL(url);if(token!==B.token)return
-  const c=document.createElement('canvas'),scale=Math.min(1,2000/Math.max(img.width,img.height))
-  c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale)
-  if(c.width<20||c.height<36)return bad()
-  try{
-   const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,0,c.width,c.height)
-   const pixels=ctx.getImageData(0,0,c.width,c.height)
-   B.edits=[];resetPair()
-   Object.assign(B,{photo:c,pixels,model:0,cache:{},confirmed:null,cells:null,stage:'crop',error:'',corners:[[0,0],[c.width,0],[c.width,c.height],[0,c.height]],cols:Math.max(1,Math.min(80,Math.round(6*c.width/c.height)))})
-   autoPicture()
-  }catch{bad()}
- }
- img.src=url
-}
-function paintPhoto(){
- const wrap=$('#bimage'),crop=B.stage==='crop',c=document.createElement('canvas')
- c.width=B.photo.width;c.height=B.photo.height;wrap.replaceChildren(c)
- const g=c.getContext('2d')
- function paint(){
-  g.drawImage(B.photo,0,0)
-  const map=projection(B.corners),unit=c.width/Math.max(1,c.clientWidth)
-  g.beginPath()
-  for(let i=0;i<=B.cols;i++){g.moveTo(...map(i/B.cols,0));g.lineTo(...map(i/B.cols,1))}
-  for(let i=0;i<=6;i++){g.moveTo(...map(0,i/6));g.lineTo(...map(1,i/6))}
-  g.strokeStyle='#0008';g.lineWidth=unit*1.8;g.stroke();g.lineWidth=unit*.8;g.strokeStyle='#fff';g.stroke()
-  if(crop)for(let [x,y] of B.corners){g.fillStyle='#fff';g.fillRect(x-unit*8,y-unit*8,16*unit,16*unit);g.strokeStyle='#111';g.strokeRect(x-unit*8,y-unit*8,16*unit,16*unit)}
- }
- paint();if(!crop)return
- c.style.touchAction='none'
- const pos=e=>{let r=c.getBoundingClientRect();return [Math.max(0,Math.min(c.width,(e.clientX-r.left)*c.width/r.width)),Math.max(0,Math.min(c.height,(e.clientY-r.top)*c.height/r.height))]}
- let drag=-1
- c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);let [x,y]=pos(e),d=B.corners.map(([a,b])=>Math.hypot(a-x,b-y));drag=d.indexOf(Math.min(...d))}
- c.onpointermove=e=>{if(drag>=0){B.corners[drag]=pos(e);paint()}}
- c.onpointerup=c.onpointercancel=()=>{drag=-1}
-}
-const B={stage:'empty',road:false,cols:12,token:0,error:'',seq:[],known:{},log:[],undo:[],result:null},bNames=['Banker','Player','Tie']
+const B={stage:'start',error:'',seq:[],known:{},log:[],undo:[],result:null},bNames=['Banker','Player','Tie']
 try{B.log=JSON.parse(localStorage.getItem('bac-results-2'))||[]}catch{}
 const bDraw=()=>{if(game==='Baccarat')baccarat()}
 const bKey=i=>i===0?'10':i===1?'A':i
@@ -882,69 +686,6 @@ function bNext(a){
   }
  }
  return b>p?0:p>b?1:2
-}
-function glyph(ctx,x,y,w,h){
- let a=ctx.getImageData(x,y,w,h).data,bins=new Uint32Array(256),s=0,N=w*h
- for(let i=0;i<N;i++){let j=i*4,v=a[j]=Math.min(a[j+1],a[j+2]);bins[v]++;s+=v}
- let cut=0,n=0,t=0,best=0
- for(let v=0;v<255;v++){n+=bins[v];t+=bins[v]*v;if(!n||n===N)continue
- let q=(s*n-t*N)**2/(n*(N-n));if(q>best){best=q;cut=v}}
- let l=w,r=-1,u=h,b=-1
- for(let i=0;i<N;i++)if(a[i*4]<=cut){let X=i%w,Y=Math.floor(i/w);l=Math.min(X,l);r=Math.max(X,r);u=Math.min(Y,u);b=Math.max(Y,b)}
- if(r<=l||b<=u||best/N/N<30)return null
- return Array.from({length:384},(_,i)=>+(a[4*((u+Math.floor((Math.floor(i/16)+.5)*(b-u+1)/24))*w+l+Math.floor((i%16+.5)*(r-l+1)/16))]<=cut))
-}
-let templates=[]
-function readRank(ctx,...box){
- if(!templates.length){
- let c=document.createElement('canvas');c.width=c.height=130;let g=c.getContext('2d')
- for(let font of ['Georgia','Arial','Times New Roman','Courier'])for(let w of ['bold','normal'])for(let k of ['A',2,3,4,5,6,7,8,9,10,'J','Q','K']){
- g.fillStyle='white';g.fillRect(0,0,130,130);g.fillStyle='black';g.font=w+' 82px '+font;g.fillText(k,5,96)
- templates.push([k==='A'?1:+k||10,glyph(g,0,0,130,130)])}}
- let pixels=glyph(ctx,...box);if(!pixels)return 0
- let min=Infinity,v=0
- for(let [i,g] of templates)if(g){let err=g.reduce((s,p,j)=>s+(p!==pixels[j]),0);if(err<min){min=err;v=i}}
- return min<=112?v:0
-}
-function cardImage(file){
- if(!file)return
- const img=new Image(),url=URL.createObjectURL(file)
- img.onerror=()=>{URL.revokeObjectURL(url);B.error='Cannot open this picture. Try JPEG.';bDraw()}
- img.onload=()=>{
-  URL.revokeObjectURL(url)
-  if(B.stage!=='cards')return
-  const c=document.createElement('canvas'),scale=Math.min(1,2000/Math.max(img.width,img.height))
-  c.width=img.width*scale;c.height=img.height*scale;c.getContext('2d').drawImage(img,0,0,c.width,c.height)
-  B.cardImage=c;B.error='';bDraw()
- }
- img.src=url
-}
-function scanCard(){
- const c=$('#rankpic'),src=B.cardImage
- c.width=src.width;c.height=src.height
- const g=c.getContext('2d',{willReadFrequently:true})
- const paint=()=>g.drawImage(src,0,0)
- paint()
- function point(e){
-  const r=c.getBoundingClientRect()
-  return [Math.floor(Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*c.width),Math.floor(Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))*c.height)]
- }
- let start
- c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);start=point(e)}
- c.onpointermove=e=>{
-  if(!start)return
-  const [x,y]=point(e);paint();g.strokeStyle='#00703f';g.lineWidth=3*c.width/c.clientWidth;g.strokeRect(...start,x-start[0],y-start[1])
- }
- c.onpointercancel=()=>{start=null;paint()}
- c.onpointerup=e=>{
-  if(!start)return
-  const [x,y]=point(e),[a,b]=start;start=null;paint()
-  const w=Math.abs(a-x),h=Math.abs(b-y)
-  const rank=w>=5&&h>=9?readRank(g,Math.min(a,x),Math.min(b,y),w,h):0
-  B.guess=rank||null
-  B.error=rank?'':'Rank unclear. Box the upright rank only or tap it below.'
-  bDraw()
- }
 }
 let calcWorker,serial=0
 function recalc(){
@@ -972,156 +713,96 @@ function bScores(){
   const err=n>1?z*Math.sqrt(sum(a.map(x=>(x-mean)**2))/(n*(n-1))):0
   return '<h2>'+(always?'Always Banker':'Coach')+'</h2><p>Right without ties · '+(m?percent(r)+' ('+percent(center-d)+'–'+percent(center+d)+')':'—')+'</p><p>Per $100 · '+(n?dollars(mean):'—')+(n>1?' ('+dollars(mean-err)+' to '+dollars(mean+err)+')':'')+'</p>'
  })
- panel('Scorecard','<p>'+B.log.length+' recorded hands · 95% intervals</p>'+early(B.log.length)+rows.join('')+'<p>Only a one-hand extension of the previous board is scored. Accuracy uses Wilson intervals. Returns use approximate normal intervals.</p>')
+ panel('Scorecard','<p>'+B.log.length+' recorded hands · 95% intervals</p>'+early(B.log.length)+rows.join('')+'<p>Each hand uses the pick shown before entry. Accuracy uses Wilson intervals. Returns use approximate normal intervals.</p>')
 }
 function bRules(){
  const r=B.result,g=r?Math.abs(r.ev[0]-r.ev[1])*100:0
- panel('Baccarat',warning+(r?'<p>'+(r.unknown?'Estimated odds. Known cards removed once. Filter 20,000 shoes against remaining results, then average exact odds over 2,000 sampled states. Approximate 95% simulation margin on the side gap: $'+(r.gap*100).toFixed(3)+' per $100. No burn or cut assumed.':'Exact odds for the entered cards.')+'</p><p>'+(g<.1?'Slim':g<=.5?'Clear':'Strong')+' · $'+g.toFixed(3)+' gap per $100</p>'+results(bNames.map((s,i)=>[s,r.ev[i]])):'')+'<p>Banker pays 0.95 to 1, Player 1 to 1, Tie 8 to 1. Ties push both sides.</p>'+btn('Scorecard','bscores','second'))
+ panel('Baccarat',warning+(r?'<p>'+(r.unknown?'Estimated odds. Known cards removed once. Filter 20,000 shoes against remaining results, then average exact odds over 2,000 sampled states. Approximate 95% simulation margin on the side gap: $'+(r.gap*100).toFixed(3)+' per $100. No burn or cut assumed.':'Exact odds for the entered cards.')+'</p><p>'+(g<.1?'Slim':g<=.5?'Clear':'Strong')+' · $'+g.toFixed(3)+' gap per $100</p>'+results(bNames.map((s,i)=>[s,r.ev[i]])):'')+'<p>Practice stakes use quarter Kelly on the selected side, capped at 1% of bankroll. Zero means sit out. Missing ranks make small edges uncertain.</p><p>Banker pays 0.95 to 1, Player 1 to 1, Tie 8 to 1. Ties push both sides.</p>'+btn('Scorecard','bscores','second')+btn('Shoe simulation','strategyPanel','second',!r))
 }
+
 function baccarat(){
- let field='',pad='',move=''
- const add=btn('Add picture','picture','main')+'<input hidden id="bfile" type="file" accept="image/*">'
- const bar=x=>'<div class="acts">'+x+'</div>',err=B.error?'<p role="alert">'+B.error+'</p>':''
- if(B.stage==='scanning'){field=question('Reading picture');pad=bar(btn('Cancel','bback'))
- }else if(B.stage==='empty'){
-  field=question('Add a board','Include the grid and upright cards. Player left, Banker right.')+err;pad=bar(btn('Enter manually','bmanual')+add)
- }else if(B.stage==='manual'){
-  const a=B.draft
-  field='<p>Add winners in order. Tap a mark to fix it.</p><div class="bgrid manualBoard">'+a.map((x,i)=>btn('BPT'[x],'bmchange:'+i,'bc'+x)).join('')+'</div>'+pairView(a)+err
-  pad='<div class="bar">'+btn('Cancel','bmcancel')+a.length+' hands'+btn('Undo','bmundo','',!B.steps.length)+'</div>'+bar(bNames.map((v,i)=>btn(v,'bmadd:'+i,'bc'+i,a.length>=104)).join(''))+bar(btn('Show pick','bmuse','main',!a.length&&!pairData().a))
- }else if(B.stage==='crop'){
-  field='<p class="why">Drag corners to the grid. Set columns.</p><div id="bimage"></div>'+err
-  pad=bar(btn('Bead Plate','btype:0',!B.road?'main':'')+btn('Big Road','btype:1',B.road?'main':''))+'<div class="bar">'+btn('Fewer','bcols:-1','',B.cols<=1)+'<label>Columns <input id="bcols" type="number" inputmode="numeric" min="1" max="80" value="'+B.cols+'"></label>'+btn('More','bcols:1')+'</div>'+bar(btn('Cancel','bback')+btn('Read board','bread','main'))+'<input hidden id="bfile" type="file" accept="image/*">'
- }else if(B.stage==='check'){
-  const {seq,order,warning,blocked}=sequence(B.cells,B.road)
-  field='<div id="bimage"></div>'+pairView(seq)+'<p class="why">'+(B.road?'Big Road':'Bead Plate')+' · '+seq.length+' hands. Tap to fix. Check ? marks.</p><p class="bseq">'+order.map(i=>['B','P','T'][B.cells[i].side]+'T'.repeat(B.cells[i].ties)).join(' ')+'</p>'+(warning?'<p class="why">'+warning+'</p>':'')+
-  '<div class="bgrid">'+B.cells.map(({side,ties,weak},i)=>btn((side<0?'–':['B','P','T'][side])+(ties?'+'+ties:'')+(weak?'?':''),'bcell:'+i,'bc'+side,false,'aria-label="Column '+(1+Math.floor(i/6))+' row '+(1+i%6)+' '+(bNames[side]||'blank')+'"')).join('')+'</div>'+err
-  pad=bar(btn('Crop','bcrop')+btn('Undo','brestore','',!B.edits.length)+btn('Use picture','buse','main',!seq.length||blocked||!B.cells.some(c=>c.ink>=11&&c.side>=0)))
- }else if(B.stage==='cards'){
-  const a=B.cards,x=bNext(a),left=bLeft(B.at),done=typeof x==='number',match=x===B.seq[B.at]
+ if(B.stage==='start'){B.stage='result';return recalc()}
+ const n=B.seq.length,r=B.result
+ const bar=(x,cls='')=>'<div class="acts '+cls+'">'+x+'</div>'
+ let field,pad,move=''
+ if(B.stage==='cards'){
+  const fresh=B.at===n
+  const a=B.cards,x=bNext(a),left=bLeft(B.at),done=typeof x==='number',match=done&&(fresh||x===B.seq[B.at])
   a.forEach(v=>left[v]--)
   const values=a.map(bKey)
   const pt=(a[0]+a[1])%10<=5
   const show=idx=>idx.map(i=>values[i]??'–').join(' ')
-  field='<label>Hand <select id="cardHand">'+B.seq.map((v,i)=>'<option value="'+i+'" '+(i===B.at?'selected':'')+'>'+(i+1)+' · '+bNames[v]+(B.known[i]?' · saved':'')+'</option>').join('')+'</select></label>'+
+
+  const options=B.seq.map((v,i)=>'<option value="'+i+'" '+(i===B.at?'selected':'')+'>Hand '+(i+1)+' · '+bNames[v]+(B.known[i]?' · saved':'')+'</option>')
+  options.push('<option value="'+n+'" '+(fresh?'selected':'')+'>New hand · '+(n+1)+'</option>')
+  field='<select aria-label="Choose hand" id="cardHand">'+options.reverse().join('')+'</select>'+
    '<div class="bar">Player '+show(pt?[0,1,4]:[0,1])+' &nbsp; Banker '+show(pt?[2,3,5]:[2,3,4])+'</div>'+
-   (B.cardImage?'<canvas id="rankpic"></canvas>':'')+
-   '<p class="why">'+(done?match?'Check the ranks and save.':'Winner mismatch. Undo the last card.':x+' · '+(B.cardImage?'Drag around the rank only, or tap below.':'Tap a rank or add a picture.'))+'</p>'+err
-  pad=(B.guess?bar(btn('Read '+B.guess+'? Confirm','bcard:'+(B.guess%10),'main',!left[B.guess%10])):'')+
-   '<div class="bar">'+btn('Add picture','bpic')+'<input hidden id="cardfile" type="file" accept="image/*">'+(B.photo?btn('Board photo','breuse'):'')+btn('Undo','bcundo','',!a.length&&!B.guess)+'</div>'+
+
+   question(done?match?bNames[x]:'Check cards':x,done&&!match?'Recorded as '+bNames[B.seq[B.at]]+'. Undo to correct.':'')
+  pad='<div class="bar">10 includes J, Q, K'+btn('Undo','bcundo','',!a.length)+'</div>'+
    '<div class="keys">'+[1,2,3,4,5,6,7,8,9,0].map(i=>btn(bKey(i),'bcard:'+i,'',done||!left[i])).join('')+'</div>'+
    bar(btn('Back','breturn')+(B.known[B.at]&&!a.length?btn('Remove','bremove'):btn('Clear','bclear'))+btn('Save cards','bsave','main',!match))
+
  }else{
-  const r=B.result
-  if(r){
-   move=r.pick?'Blue':'Red'
-   field='<div class="bar bmodel">'+btn('New shoe','breset')+btn('Scorecard','bscores')+'</div>'+pickView(bNames[r.pick],(r.unknown?'Estimated':'Exact')+' · '+Object.keys(B.known).length+'/'+B.seq.length+' hands with cards',bNames.map((s,i)=>[s,r.prob[i]]))+err
-  }else field=question(B.error||'Calculating odds')+btn('New shoe','breset')
-  pad=bar(btn('Add cards','bopen','main')+btn('Simulate','strategyPanel','',!r))+'<div class="bar">Next board'+btn('Undo','bundo','',!B.undo.length)+'</div>'+bar(btn('Enter manually','bmanual')+add.replace('class="main"','class=""'))
+  move=r?(r.pick?'Blue':'Red'):''
+  const recent=B.seq.slice(-8).map(v=>'<span class="bc'+v+'" aria-label="'+bNames[v]+'">'+bNames[v][0]+'</span>').join('')
+  field='<div class="bar bmodel">'+btn('New shoe','breset','',!n)+btn('Scorecard','bscores')+'</div>'+
+    (r?pickView(bNames[r.pick],(r.unknown?'Estimated':'Exact')+' · '+(n?Object.keys(B.known).length+'/'+n+' hands with cards':'8 decks'),bNames.map((s,i)=>[s,r.prob[i]]))+bStake(r):question(B.error||'Updating odds'))
+  pad='<div class="bar"><div class="brecent">'+(recent||'Tap the winner')+'</div>'+btn('Undo','bundo','',!B.undo.length)+'</div>'+
+    bar(bNames.map((v,i)=>btn(v,'bwin:'+i,'bc'+i,!r)).join(''),'bwin')+
+    bar(btn('Edit last hand','blast','',!n||!r)+btn('Enter new cards','bopen','main',!r),'btools')
  }
  document.documentElement.dataset.move=move
  app.innerHTML='<main class="field">'+games()+field+'</main><section class="pad">'+pad+'</section>'
- if(B.stage==='manual'&&$('.bgrid')){$('.bgrid').scrollLeft=$('.bgrid').scrollWidth;$('.bgrid').scrollTop=Math.max(0,((B.draft.length-1)%6+1)*45-$('.bgrid').clientHeight)}
  if($('#cardHand'))$('#cardHand').onchange=e=>bActions.bchoose(e.target.value)
- if($('#cardfile'))$('#cardfile').onchange=e=>cardImage(e.target.files[0])
- if($('#rankpic')&&typeof bNext(B.cards)==='string')scanCard();else if($('#rankpic'))$('#rankpic').remove()
- if($('#targetHand'))$('#targetHand').onchange=e=>{B.target=+e.target.value;B.error='';bDraw()}
- if($('#bimage'))paintPhoto()
- if($('#bfile'))$('#bfile').onchange=e=>loadBoard(e.target.files[0])
- if($('#bcols'))$('#bcols').onchange=e=>{B.cols=Math.min(80,Math.max(1,Math.round(+e.target.value||1)));e.target.value=B.cols;paintPhoto()}
  fit();$('meta[name=theme-color]').content=getComputedStyle(app.firstChild).backgroundColor
 }
 function rememberB(){B.undo.push({seq:B.seq,size:B.log.length,known:{...B.known}})}
-function confirmResults(seq){
- const d=pairData(),idx=B.target??seq.length-1
- const fail=m=>{B.error=m;bDraw()}
- if(d.error)return fail(d.error)
- if(d.a){
-  if(idx===-1)seq=[...seq,d.x]
-  else if(seq[idx]!==d.x)return fail('Check the winner or choose New hand.')
- }
- if(!seq.length||seq.length>104)return fail('Check the number of hands.')
- const known={}
- for(let i=0;i<seq.length&&seq[i]===B.seq[i];i++)if(B.known[i])known[i]=B.known[i]
- if(d.a)known[idx===-1?seq.length-1:idx]=d.a
- const stock=[128,...Array(9).fill(32)]
- for(const hand of Object.values(known))for(const v of hand)if(--stock[v]<0)return fail('Too many cards of one value.')
+
+function recordB(winner,cards){
+ if(!B.result)return
  rememberB()
- if(B.result&&B.seq.length&&seq.length===B.seq.length+1&&B.seq.every((v,i)=>v===seq[i])){
-  B.log.push([B.result.pick,seq.at(-1)]);bSave()
- }
- Object.assign(B,{known,seq:seq.slice(),stage:'result',previous:null,photo:B.stage==='check'?B.photo:null,pixels:null,error:''});recalc()
+ B.log.push([B.result.pick,winner]);bSave()
+ if(cards)B.known[B.seq.length]=cards.slice()
+ B.seq=B.seq.concat(winner)
+ B.stage='result';recalc()
 }
 const bActions={
+ bscores:bScores,
  strategyPanel,
  simulateB(){
   const settings={hands:+$('#rounds').value,stake:+$('#stake').value}
   $('#simulation').textContent='Running…'
   calcWorker.postMessage({id:serial,c:bLeft(),unknown:B.seq.filter((_,i)=>!B.known[i]),settings})
  },
- rankpick(v){
-  B.slot=+v;const i=Math.floor(v/3),j=v%3
-  panel((i?'Banker ':'Player ')+(j+1),'<div class="keys">'+[1,2,3,4,5,6,7,8,9,0].map(k=>btn(bKey(k),'rset:'+k)).join('')+'</div><p>10 includes J, Q and K.</p>'+btn('Remove','rset:10','second',j>=B.pair[i].length))
- },
- rset(v){savePair();const a=B.pair[Math.floor(B.slot/3)],j=B.slot%3;if(+v===10)a.splice(j,1);else a[j]=+v;sheet.close();bDraw()},
- swapHands(){savePair();B.pair.reverse();bDraw()},
- clearPair(){savePair();B.pair=[[],[]];B.scanNote='';B.autoRanks=false;bDraw()},
- undoPair(){if(B.pairUndo.length){const h=B.pairUndo.pop();B.pair=h.pair;B.autoRanks=h.auto;B.scanNote=h.note}B.error='';bDraw()},
+
+ bwin(v){recordB(+v)},
+ bopen(){bActions.bchoose(B.seq.length)},
+ blast(){if(B.seq.length)bActions.bchoose(B.seq.length-1)},
  bchoose(i){
-  B.stage='cards';B.at=+i;B.cards=(B.known[i]||[]).slice();B.error='';B.guess=null;bDraw()
+  B.at=+i;B.cards=(B.known[i]||[]).slice();B.stage='cards';bDraw()
  },
- bopen(){B.cardImage=B.photo||null;bActions.bchoose(B.seq.length-1)},
- bpic(){$('#cardfile').click()},
- breuse(){B.cardImage=B.photo;B.guess=null;B.error='';bDraw()},
- bcard(x){
-  const i=+x
-  if(typeof bNext(B.cards)!=='string'||bLeft(B.at)[i]<=B.cards.filter(v=>v===i).length)return
-  B.cards.push(i);B.guess=null;B.error='';bDraw()
+ bcard(v){
+  const i=+v
+  if(typeof bNext(B.cards)!=='string'||bLeft(B.at)[i]<=B.cards.filter(x=>x===i).length)return
+  B.cards.push(i);bDraw()
  },
- bcundo(){if(B.guess)B.guess=null;else B.cards.pop();B.error='';bDraw()},
- bclear(){B.cards=[];B.guess=null;B.error='';bDraw()},
- breturn(){B.stage='result';B.cardImage=null;B.error='';bDraw()},
+ bcundo(){B.cards.pop();bDraw()},
+ bclear(){B.cards=[];bDraw()},
+ breturn(){B.stage='result';bDraw()},
  bsave(){
-  if(bNext(B.cards)!==B.seq[B.at])return
-  rememberB();B.known[B.at]=B.cards.slice();B.stage='result';B.cardImage=null;recalc()
+  const x=bNext(B.cards)
+  if(typeof x!=='number')return
+  if(B.at===B.seq.length)return recordB(x,B.cards)
+  if(x!==B.seq[B.at])return
+  rememberB();B.known[B.at]=B.cards.slice();B.stage='result';recalc()
  },
- bremove(){rememberB();delete B.known[B.at];B.stage='result';B.cardImage=null;recalc()},
-
- picture(){$('#bfile')?.click()},
- bscores:bScores,
- bmanual(){resetPair();B.back=B.stage;B.stage='manual';B.draft=B.seq.slice();B.steps=[];B.error='';bDraw()},
- bmcancel(){B.stage=B.back;bDraw()},
- bmadd(x){if(B.draft.length>=104)return;B.steps.push(B.draft.slice());if(B.target!==-1)B.target=null;B.draft.push(+x);bDraw()},
- bmundo(){B.target=null;if(B.steps.length)B.draft=B.steps.pop();bDraw()},
- bmchange(i){B.edit=+i;panel('Hand '+(+i+1),bNames.map((s,j)=>btn(s,'bmfix:'+j,'second')).join('')+btn('Remove','bmfix:3','second'))},
- bmfix(x){B.steps.push(B.draft.slice());B.target=null;B.draft.splice(B.edit,1,...(+x===3?[]:[+x]));sheet.close();bDraw()},
- bmuse(){if(B.stage==='manual')confirmResults(B.draft)},
- breset(){B.known={};B.photo=null;B.seq=[];B.undo=[];B.stage='empty';B.result=null;B.error='';bDraw()},
- bundo(){const h=B.undo.pop();if(!h)return;B.known=h.known;B.photo=null;B.seq=h.seq;B.log.length=h.size;bSave();if(B.seq.length)recalc();else bActions.breset()},
- buse(){
-  if(!B.photo||B.stage!=='check')return
-  const {seq,blocked}=sequence(B.cells,B.road)
-  if(blocked||!seq.length||seq.length>104){B.error='Check the grid and hand count.';bDraw();return}
-  confirmResults(seq)
- },
- bback(){++B.token;Object.assign(B,B.previous||{stage:'empty',photo:null});B.previous=null;B.error='';bDraw()},
- btype(i){B.road=!!+i;B.error='';bDraw()},
- bcols(i){B.cols=Math.max(1,Math.min(80,B.cols+Number(i)));bDraw()},
- bread(){
-  if(!B.photo||B.stage!=='crop')return
-  try{B.edits=[];B.cells=readBoard(B.pixels,B.corners,B.cols,B.road);B.stage='check';B.error=''}catch(e){B.error=e.message}
-  bDraw()
- },
- bcrop(){if(B.stage==='check'){B.stage='crop';B.error='';bDraw()}},
- bcell(i){
-  if(B.stage!=='check')return
-  B.edit=+i;const c=B.cells[i]
-  panel('Column '+(1+Math.floor(i/6))+', row '+(1+i%6),[...bNames,'Blank'].map((s,j)=>btn(s,'bfix:'+j,'second')).join('')+(B.road&&[0,1].includes(c.side)?'<div class="acts">'+btn('Remove tie','btie:-1','',!c.ties)+btn('Add tie','btie:1','',c.ties>=20)+'</div><p>Ties on this mark: '+c.ties+'</p>':''))
- },
- bfix(i){if(B.stage!=='check')return;B.edits.push([B.edit,{...B.cells[B.edit]}]);B.cells[B.edit]={ink:B.cells[B.edit].ink,side:+i===3?-1:+i,ties:0,weak:false};sheet.close();bDraw()},
- btie(i){if(B.stage!=='check')return;let c=B.cells[B.edit];B.edits.push([B.edit,{...c}]);c.ties+=+i;c.weak=false;sheet.close();bDraw()},
-
- brestore(){const [i,c]=B.edits.pop();B.cells[i]=c;bDraw()}
+ bremove(){rememberB();delete B.known[B.at];B.stage='result';recalc()},
+ breset(){rememberB();B.seq=[];B.known={};B.stage='result';recalc()},
+ bundo(){
+  const h=B.undo.pop();if(!h)return
+  B.seq=h.seq;B.known=h.known;B.log.length=h.size;bSave();recalc()
+ }
 }
 const acts={
  ...bActions,
